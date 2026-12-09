@@ -19,6 +19,8 @@ public struct SabbelPaths: Sendable {
     public var historyLog: URL { configDir.appendingPathComponent("history.log") }
     public var updateCheckJSON: URL { configDir.appendingPathComponent("update-check.json") }
     public var glossary: URL { configDir.appendingPathComponent("glossary.txt") }
+    /// The volume to restore, present only while Sabbel has lowered it.
+    public var duckMarker: URL { configDir.appendingPathComponent("ducked-volume.json") }
 }
 
 /// User-authored settings from `config.toml`, overlaid with `preferences.json`.
@@ -46,6 +48,10 @@ public struct SabbelSettings: Equatable, Sendable {
     /// How many recent dictations the menu keeps in memory; 0 turns the feature off.
     public var recentLimit = 10
     public var audioDevice: String? = nil
+    /// Lower the Mac's output volume while the hotkey is held. Off by default.
+    public var duckVolume = false
+    /// The fraction of the volume left while ducked; 0 silences.
+    public var duckLevel = 0.2
     /// Remove fillers ("ähm", "uh") and accidental repeats before pasting.
     public var tidyText = true
     /// Per-app formatting, e.g. no trailing period in chat and terminal apps.
@@ -58,7 +64,7 @@ public struct SabbelSettings: Equatable, Sendable {
     public init() {}
 
     private static let known: [String: Set<String>] = [
-        "general": ["hotkey"], "audio": ["min_duration_seconds"],
+        "general": ["hotkey"], "audio": ["min_duration_seconds", "duck_volume", "duck_level"],
         "history": ["enabled", "max_bytes", "recent"],
         "text": ["tidy", "app_rules", "voice_commands"],
         "overlay": ["style"],
@@ -115,6 +121,17 @@ public struct SabbelSettings: Equatable, Sendable {
             default: reject("audio", "min_duration_seconds", raw, "expected a finite number >= \(Self.minDurationFloor)", minDuration)
             }
         }
+        if let raw = doc["audio"]?["duck_volume"] {
+            if case .bool(let b) = raw { duckVolume = b }
+            else { reject("audio", "duck_volume", raw, "expected true or false", duckVolume) }
+        }
+        if let raw = doc["audio"]?["duck_level"] {
+            switch raw {
+            case .integer(let i) where (0...1).contains(i): duckLevel = Double(i)
+            case .float(let d) where d >= 0 && d <= 1: duckLevel = d
+            default: reject("audio", "duck_level", raw, "expected a number from 0 to 1", duckLevel)
+            }
+        }
         if let raw = doc["history"]?["enabled"] {
             if case .bool(let b) = raw { historyEnabled = b }
             else { reject("history", "enabled", raw, "expected true or false", historyEnabled) }
@@ -156,6 +173,9 @@ public struct SabbelSettings: Equatable, Sendable {
         let prefs = Preferences.read(at: url)
         if let flag = prefs["history_enabled"], Preferences.isBool(flag) {
             historyEnabled = (flag as? Bool) ?? historyEnabled
+        }
+        if let flag = prefs["duck_volume"], Preferences.isBool(flag) {
+            duckVolume = (flag as? Bool) ?? duckVolume
         }
         if let device = prefs["audio_device"] {
             if device is NSNull { audioDevice = nil }
