@@ -5,8 +5,8 @@ import SabbelSystem
 
 /// The status item and its menu; the coordinator's `SabbelUI`.
 ///
-/// Menu order: Status, History ▸, Recent ▸, Microphone ▸, Edit Glossary…,
-/// Show Live Text (the overlay's text line), the update item (not on dev builds), Copy diagnostics, then the
+/// Menu order: Status, History ▸, Recent ▸, Microphone ▸, Lower Volume While
+/// Recording, Edit Glossary…, Show Live Text (the overlay's text line), the update item (not on dev builds), Copy diagnostics, then the
 /// version and Quit.
 @MainActor final class MenuBar: NSObject, SabbelUI, NSMenuDelegate {
     weak var coordinator: TakeCoordinator?
@@ -24,6 +24,7 @@ import SabbelSystem
     private let statusLine = NSMenuItem(title: "Status: Starting", action: nil, keyEquivalent: "")
     private let historyToggle = NSMenuItem(title: "Save history", action: nil, keyEquivalent: "")
     private let liveTextToggle = NSMenuItem(title: "Show Live Text", action: nil, keyEquivalent: "")
+    private let duckToggle = NSMenuItem(title: "Lower Volume While Recording", action: nil, keyEquivalent: "")
     private let micMenu = NSMenu(title: "Microphone")
     private let recentMenu = NSMenu(title: "Recent")
     private let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
@@ -36,7 +37,7 @@ import SabbelSystem
 
     init(version: String, paths: SabbelPaths, historyEnabled: Bool, historyMaxBytes: Int, recentLimit: Int = 10,
          notifier: Notifier, updates: UpdateChecker?, overlayStyle: OverlayStyle = .minimal,
-         log: @escaping @Sendable (String) -> Void) {
+         duckVolume: Bool = false, log: @escaping @Sendable (String) -> Void) {
         overlay = RecordingOverlay(style: overlayStyle)
         self.version = version
         self.paths = paths
@@ -47,6 +48,7 @@ import SabbelSystem
         self.log = log
         super.init()
         historyToggle.state = historyEnabled ? .on : .off
+        duckToggle.state = duckVolume ? .on : .off
         buildMenu()
         statusItem.button?.title = "🎙"
     }
@@ -86,6 +88,10 @@ import SabbelSystem
         let micItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
         micItem.submenu = micMenu
         menu.addItem(micItem)
+        duckToggle.target = self
+        duckToggle.action = #selector(toggleDuck)
+        duckToggle.toolTip = "Turns the Mac's volume down while you hold the hotkey, so music from the speakers stays out of the dictation."
+        menu.addItem(duckToggle)
         menu.addItem(item("Edit Glossary…", #selector(editGlossary)))
 
         liveTextToggle.target = self
@@ -304,6 +310,21 @@ import SabbelSystem
         }
         log("Microphone set to \(name ?? "System Default")")
         rebuildMicMenu()
+    }
+
+    // MARK: volume
+
+    @objc private func toggleDuck() {
+        guard let coordinator else { return }
+        let enabled = !coordinator.duckVolume
+        coordinator.duckVolume = enabled
+        duckToggle.state = enabled ? .on : .off
+        do {
+            try Preferences.save("duck_volume", enabled, at: paths.preferencesJSON)
+        } catch {
+            log("Failed to save duck_volume: \(error)")
+        }
+        log("Lower volume while recording: \(enabled)")
     }
 
     // MARK: glossary

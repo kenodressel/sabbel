@@ -25,6 +25,7 @@ import SabbelSystem
     private var hotkey = HotkeyStateMachine()
     private var loggedModelDecile = -1
     private var modelLoad = ModelLoadProgress()
+    private var ducker: VolumeDucker?
 
     /// `SabbelVersion` from Info.plist; the unbundled binary is `dev`.
     static var version: String {
@@ -51,7 +52,15 @@ import SabbelSystem
              + "audio_device=\(settings.audioDevice ?? "System Default") "
              + "history_recent=\(settings.recentLimit) "
              + "text_tidy=\(settings.tidyText) text_app_rules=\(settings.appRules) "
-             + "text_voice_commands=\(settings.voiceCommands) overlay_style=\(settings.overlayStyle.rawValue)")
+             + "text_voice_commands=\(settings.voiceCommands) overlay_style=\(settings.overlayStyle.rawValue) "
+             + "duck_volume=\(settings.duckVolume) duck_level=\(settings.duckLevel)")
+
+        // Created even when ducking is off: a volume left lowered by a crash is
+        // restored either way.
+        let ducker = VolumeDucker(output: SystemOutputVolume(), level: settings.duckLevel,
+                                  marker: paths.duckMarker, log: info)
+        ducker.recover()
+        self.ducker = ducker
 
         let notifier = Notifier(log: info)
         notifier.requestAuthorization()
@@ -60,13 +69,13 @@ import SabbelSystem
         let menuBar = MenuBar(version: version, paths: paths, historyEnabled: settings.historyEnabled,
                               historyMaxBytes: settings.historyMaxBytes,
                               recentLimit: settings.recentLimit, notifier: notifier, updates: updates,
-                              overlayStyle: settings.overlayStyle, log: info)
+                              overlayStyle: settings.overlayStyle, duckVolume: settings.duckVolume, log: info)
         let slot = recognizer
         let coordinator = TakeCoordinator(
             settings: settings, paths: paths, audio: MicCapture(log: info), focus: SystemFocusProbe(),
             injector: Injector(env: SystemPasteEnvironment(), ownPID: getpid(), log: info),
             makeTranscriber: { StreamingTranscriber(recognizer: slot) }, ui: menuBar,
-            pipeline: .standard(settings: settings, paths: paths, log: info), log: info)
+            pipeline: .standard(settings: settings, paths: paths, log: info), log: info, ducker: ducker)
         menuBar.coordinator = coordinator
         self.menuBar = menuBar
         self.coordinator = coordinator
@@ -83,6 +92,7 @@ import SabbelSystem
     func applicationWillTerminate(_ notification: Notification) {
         log?.info("Sabbel shutting down")
         tap?.stop()
+        ducker?.restoreImmediately()
         instanceLock.release()
     }
 

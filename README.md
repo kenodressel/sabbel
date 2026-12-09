@@ -106,6 +106,8 @@ Updates keep those permissions, because every release is signed with the same ce
 
 Sabbel transcribes while you speak. Sabbel menu → **Show Live Text** adds the last two lines of text to the recording overlay as it forms, already run through the glossary, voice commands and tidy-up. Sabbel remembers the choice.
 
+Music from your speakers can leak into the dictation. Sabbel menu → **Lower Volume While Recording** turns the Mac's volume down to a fifth while you hold the key (after 0.3 s, so ⌥-typing doesn't dip it) and fades it back when you let go. macOS has no per-app volume, so this lowers all output, not just Spotify. If you change the volume yourself while speaking, Sabbel leaves your new setting alone. Off by default.
+
 The menu bar icon shows the current state:
 
 | Icon | State |
@@ -125,6 +127,9 @@ hotkey = "alt_r"   # Right Option key. Other options: f5, ctrl_r, cmd_r, ...
 
 [audio]
 min_duration_seconds = 0.5
+duck_volume = false    # Lower the Mac's volume while you hold the key. Seed
+                       # value; the menu toggle overrides it once flipped.
+duck_level = 0.2       # How much volume is left while lowered (0-1, 0 mutes).
 
 [history]
 enabled = false        # Seed value. The menu toggle is the primary control

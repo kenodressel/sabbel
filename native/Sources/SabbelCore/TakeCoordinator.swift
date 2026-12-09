@@ -70,6 +70,13 @@ public final class TakeCoordinator {
     private let injector: Injector
     private let date: @Sendable () -> Date
     private let audioCapacity: Int
+    private let ducker: (any AudioDucker)?
+    private let duckDelay: Duration
+
+    /// After this long a press is dictation, not an ⌥-combo, and other audio is
+    /// lowered. Real combos last 0.14-0.49 s, so a few still dip briefly; a
+    /// longer wait would leave the first words under full music.
+    public static let defaultDuckDelay: Duration = .milliseconds(300)
 
     /// The app sets it as loading progresses.
     public var modelState: ModelState = .loading(progress: nil) {
@@ -84,6 +91,10 @@ public final class TakeCoordinator {
 
     /// The menu toggle. Only changes behaviour; the caller persists it with `Preferences.save`.
     public var historyEnabled: Bool
+
+    /// The menu toggle: lower other audio while a take records. Only changes
+    /// behaviour; the caller persists it with `Preferences.save`.
+    public var duckVolume: Bool
 
     /// The microphone chosen in the menu, nil for the system default. Choosing
     /// another one forgets which missing mic the user was already told about.
@@ -109,6 +120,10 @@ public final class TakeCoordinator {
     private var errorText: String?
     private var errorClear: Task<Void, Never>?
     private var notifiedMissingDevice: String?
+    /// Waits out `duckDelay` for the recording take.
+    private var duckTimer: Task<Void, Never>?
+    /// `ducker.duck()` was called and its `restore()` is still owed.
+    private var ducked = false
 
     /// The last delivered dictations, newest first. Memory only.
     public private(set) var recent: RecentDictations
@@ -131,7 +146,8 @@ public final class TakeCoordinator {
                 now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                 log: (@Sendable (String) -> Void)? = nil,
                 date: @escaping @Sendable () -> Date = { Date() },
-                audioCapacity: Int = TakeAudio.defaultCapacity) {
+                audioCapacity: Int = TakeAudio.defaultCapacity,
+                ducker: (any AudioDucker)? = nil, duckDelay: Duration = TakeCoordinator.defaultDuckDelay) {
         self.audio = audio
         self.focus = focus
         self.ui = ui
@@ -142,6 +158,9 @@ public final class TakeCoordinator {
         self.injector = injector
         self.date = date
         self.audioCapacity = audioCapacity
+        self.ducker = ducker
+        self.duckDelay = duckDelay
+        duckVolume = settings.duckVolume
         self.pipeline = pipeline
         recent = RecentDictations(limit: settings.recentLimit)
         historyEnabled = settings.historyEnabled
@@ -283,7 +302,31 @@ public final class TakeCoordinator {
         // A new take replaces an error still on display.
         clearError()
         ui.take(.started(take: id))
+        scheduleDuck(take: id)
         render()
+    }
+
+    // MARK: ducking
+
+    private func scheduleDuck(take id: Int) {
+        guard duckVolume, let ducker else { return }
+        let delay = duckDelay
+        duckTimer = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.capture?.id == id, !self.ducked else { return }
+            self.ducked = true
+            ducker.duck()
+        }
+    }
+
+    /// Ends ducking for the take that just stopped or was cancelled. Restores
+    /// even if the toggle was switched off meanwhile.
+    private func endDuck() {
+        duckTimer?.cancel()
+        duckTimer = nil
+        guard ducked else { return }
+        ducked = false
+        ducker?.restore()
     }
 
     /// Only the take still recording moves the bars.
@@ -300,6 +343,7 @@ public final class TakeCoordinator {
         capture = nil
         info("Recording stop requested")
         audio.stop()
+        endDuck()
         take.samples.finish()
         lastAudio = take.audio
         lastTarget = take.target
@@ -322,6 +366,7 @@ public final class TakeCoordinator {
         capture = nil
         info("Recording cancelled (\(reason))")
         audio.stop()
+        endDuck()
         take.samples.finish()
         take.feeder.cancel()
         take.live.cancel()

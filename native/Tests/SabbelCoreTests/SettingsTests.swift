@@ -65,6 +65,22 @@ private func load(toml: String? = nil, prefs: String? = nil) -> (SabbelSettings,
         }
     }
 
+    @Test func duckVolumeDefaultsOffWithLevelFromConfigAndToggleFromPreferences() {
+        #expect(!SabbelSettings().duckVolume && SabbelSettings().duckLevel == 0.2)
+        let (s, log) = load(toml: "[audio]\nduck_volume = true\nduck_level = 0.5")
+        #expect(s.duckVolume && s.duckLevel == 0.5 && log.isEmpty)
+        let (zero, _) = load(toml: "[audio]\nduck_level = 0")
+        #expect(zero.duckLevel == 0)
+        let (pref, _) = load(toml: "[audio]\nduck_volume = true", prefs: #"{"duck_volume": false}"#)
+        #expect(!pref.duckVolume)
+    }
+
+    @Test func badDuckValuesFallBackToDefaults() {
+        let (s, log) = load(toml: "[audio]\nduck_volume = \"yes\"\nduck_level = 1.5")
+        #expect(!s.duckVolume && s.duckLevel == 0.2)
+        #expect(log.count == 2)
+    }
+
     @Test func minDurationAtTheFloorIsAccepted() {
         let (s, log) = load(toml: "[audio]\nmin_duration_seconds = 0.3")
         #expect(s.minDuration == 0.3)
